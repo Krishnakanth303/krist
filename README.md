@@ -340,9 +340,6 @@ docker-compose up -d  # Starts PostgreSQL + Redis (if applicable)
 3. Submit pull request with description
 4. Code review before merging to main
 
-## 📞 Support
-
-For issues or questions, please contact the development team or create an GitHub issue.
 
 ---
 
