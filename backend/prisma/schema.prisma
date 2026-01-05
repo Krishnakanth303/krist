@@ -1,0 +1,312 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============= ENUMS =============
+enum UserRole {
+  ADMIN
+  BASE_COMMANDER
+  LOGISTICS_OFFICER
+}
+
+enum AssetStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+  DECOMMISSIONED
+}
+
+enum TransferStatus {
+  PENDING
+  APPROVED
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  COMPLETED
+  REVOKED
+}
+
+// ============= USER MANAGEMENT =============
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  email     String   @unique
+  passwordHash String @db.Text
+  role      UserRole
+  baseId    String?
+  base      Base?    @relation(fields: [baseId], references: [id], onDelete: SetNull)
+  isActive  Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  purchases     Purchase[]
+  transfers     Transfer[]        @relation("TransferCreatedBy")
+  assignments   Assignment[]
+  expenditures  Expenditure[]
+  auditLogs     AuditLog[]        @relation("UserAuditLogs")
+  commandedBase Base[]            @relation("BaseCommander")
+
+  @@index([baseId])
+  @@index([role])
+  @@map("users")
+}
+
+// ============= BASE MANAGEMENT =============
+model Base {
+  id           String   @id @default(cuid())
+  baseName     String
+  location     String
+  commanderId  String?
+  commander    User?    @relation("BaseCommander", fields: [commanderId], references: [id], onDelete: SetNull)
+  isActive     Boolean  @default(true)
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  users           User[]
+  assets          Asset[]
+  purchasesFrom   Purchase[]         @relation("PurchaseBase")
+  transfersFrom   Transfer[]         @relation("TransferFrom")
+  transfersTo     Transfer[]         @relation("TransferTo")
+  expenditures    Expenditure[]
+
+  @@index([commanderId])
+  @@map("bases")
+}
+
+// ============= ASSET TYPES =============
+model AssetType {
+  id           String   @id @default(cuid())
+  typeName     String   @unique
+  category     String   @default("GENERAL")
+  description  String?  @db.Text
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  assets       Asset[]
+
+  @@map("asset_types")
+}
+
+// ============= ASSETS =============
+model Asset {
+  id              String      @id @default(cuid())
+  assetCode       String      @unique
+  assetName       String
+  assetTypeId     String
+  assetType       AssetType   @relation(fields: [assetTypeId], references: [id], onDelete: Restrict)
+  serialNumber    String?     @unique
+  description     String?     @db.Text
+  
+  // Location and assignment
+  baseId          String
+  base            Base        @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  assignedToId    String?     // Personnel ID (can be extended to Personnel table)
+  
+  // Status tracking
+  status          AssetStatus @default(ACTIVE)
+  currentQuantity Int         @default(1)
+  
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relations
+  purchases       Purchase[]
+  transfersFrom   Transfer[]  @relation("TransferAssetFrom")
+  transfersTo     Transfer[]  @relation("TransferAssetTo")
+  assignments     Assignment[]
+  expenditures    Expenditure[]
+  movements       AssetMovement[]
+
+  @@index([baseId])
+  @@index([assetTypeId])
+  @@index([status])
+  @@index([assignedToId])
+  @@map("assets")
+}
+
+// ============= PURCHASES =============
+model Purchase {
+  id            String   @id @default(cuid())
+  assetId       String
+  asset         Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  
+  baseId        String
+  base          Base     @relation("PurchaseBase", fields: [baseId], references: [id], onDelete: Restrict)
+  
+  quantity      Int      @default(1)
+  costPerUnit   Float    @db.Decimal(12, 2)
+  totalCost     Float    @db.Decimal(12, 2)
+  
+  purchaseDate  DateTime
+  invoiceNumber String?
+  vendor        String?
+  notes         String?  @db.Text
+  
+  createdById   String
+  createdBy     User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([assetId])
+  @@index([baseId])
+  @@index([createdById])
+  @@index([purchaseDate])
+  @@map("purchases")
+}
+
+// ============= TRANSFERS =============
+model Transfer {
+  id              String         @id @default(cuid())
+  assetId         String
+  asset           Asset          @relation("TransferAssetFrom", fields: [assetId], references: [id], onDelete: Restrict)
+  
+  fromBaseId      String
+  fromBase        Base           @relation("TransferFrom", fields: [fromBaseId], references: [id], onDelete: Restrict)
+  
+  toBaseId        String
+  toBase          Base           @relation("TransferTo", fields: [toBaseId], references: [id], onDelete: Restrict)
+  
+  quantity        Int            @default(1)
+  
+  status          TransferStatus @default(PENDING)
+  transferDate    DateTime
+  completedDate   DateTime?
+  
+  notes           String?        @db.Text
+  
+  createdById     String
+  createdBy       User           @relation("TransferCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([assetId])
+  @@index([fromBaseId])
+  @@index([toBaseId])
+  @@index([status])
+  @@index([createdById])
+  @@index([transferDate])
+  @@map("transfers")
+}
+
+// ============= ASSIGNMENTS =============
+model Assignment {
+  id              String           @id @default(cuid())
+  assetId         String
+  asset           Asset            @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  
+  personnelId     String           // Can be extended to Personnel table
+  personnelName   String           // Denormalized for convenience
+  personnelRank   String?          // Rank/designation
+  
+  status          AssignmentStatus @default(ACTIVE)
+  assignmentDate  DateTime
+  returnDate      DateTime?
+  
+  notes           String?          @db.Text
+  
+  createdById     String
+  createdBy       User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([assetId])
+  @@index([personnelId])
+  @@index([status])
+  @@index([createdById])
+  @@map("assignments")
+}
+
+// ============= EXPENDITURES =============
+model Expenditure {
+  id              String   @id @default(cuid())
+  assetId         String
+  asset           Asset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  
+  baseId          String
+  base            Base     @relation(fields: [baseId], references: [id], onDelete: Restrict)
+  
+  quantityExpended Int
+  reason          String   @db.Text  // Why was it expended (used, destroyed, lost, etc.)
+  
+  expenditureDate DateTime
+  
+  createdById     String
+  createdBy       User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([assetId])
+  @@index([baseId])
+  @@index([createdById])
+  @@index([expenditureDate])
+  @@map("expenditures")
+}
+
+// ============= ASSET MOVEMENTS (FOR AUDIT TRAIL) =============
+model AssetMovement {
+  id              String   @id @default(cuid())
+  assetId         String
+  asset           Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  
+  movementType    String   // PURCHASE, TRANSFER_IN, TRANSFER_OUT, ASSIGNMENT, EXPENDITURE
+  quantity        Int
+  fromLocation    String?
+  toLocation      String?
+  
+  metadata        Json?    // Additional data as JSON
+  
+  createdAt       DateTime @default(now())
+
+  @@index([assetId])
+  @@index([movementType])
+  @@index([createdAt])
+  @@map("asset_movements")
+}
+
+// ============= AUDIT LOGS =============
+model AuditLog {
+  id              String   @id @default(cuid())
+  action          String   // CREATE, UPDATE, DELETE
+  tableName       String
+  recordId        String
+  
+  userId          String
+  user            User     @relation("UserAuditLogs", fields: [userId], references: [id], onDelete: Restrict)
+  
+  oldValues       Json?    // Previous state
+  newValues       Json?    // New state
+  
+  ipAddress       String?
+  userAgent       String?
+  
+  createdAt       DateTime @default(now())
+
+  @@index([userId])
+  @@index([tableName])
+  @@index([recordId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
